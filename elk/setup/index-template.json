@@ -1,0 +1,64 @@
+{
+  "index_patterns": ["xg-*"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic_templates": [
+        { "strings_as_keyword": { "match_mapping_type": "string", "mapping": { "type": "keyword", "ignore_above": 1024 } } },
+        { "whole_numbers_as_double": { "match_mapping_type": "long", "mapping": { "type": "double" } } }
+      ],
+      "properties": {
+        "@timestamp":          { "type": "date" },
+        "event_id":            { "type": "keyword" },
+        "event_type":          { "type": "keyword" },
+        "service":             { "type": "keyword" },
+        "log_level":           { "type": "keyword" },
+        "message":             { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 512 } } },
+        "error":               { "type": "text" },
+        "schema_version":      { "type": "integer" },
+        "run_id":              { "type": "keyword" },
+        "model_version":       { "type": "integer" },
+        "champion_version":    { "type": "integer" },
+        "challenger_version":  { "type": "integer" },
+        "batch_no":            { "type": "integer" },
+        "match_ids":           { "type": "long" },
+        "n_shots":             { "type": "integer" },
+        "n_goals":             { "type": "integer" },
+        "n_alerts":            { "type": "integer" },
+        "n_train":             { "type": "integer" },
+        "n_holdout":           { "type": "integer" },
+        "alert_batches":       { "type": "integer" },
+        "brier":               { "type": "double" },
+        "log_loss":            { "type": "double" },
+        "mean_pred":           { "type": "double" },
+        "goal_rate":           { "type": "double" },
+        "calibration_gap":     { "type": "double" },
+        "roc_auc":             { "type": "double" },
+        "statsbomb_brier":     { "type": "double" },
+        "brier_threshold":     { "type": "double" },
+        "gap_threshold":       { "type": "double" },
+        "champion_brier":      { "type": "double" },
+        "challenger_brier":    { "type": "double" },
+        "max_psi":             { "type": "double" },
+        "psi":                 { "type": "double" },
+        "threshold":           { "type": "double" },
+        "value":               { "type": "double" },
+        "ks_pvalue":           { "type": "double" },
+        "ref_mean":            { "type": "double" },
+        "cur_mean":            { "type": "double" },
+        "duration_s":          { "type": "double" },
+        "drifted":             { "type": "boolean" },
+        "promoted":            { "type": "boolean" },
+        "chosen":              { "type": "boolean" },
+        "feature":             { "type": "keyword" },
+        "drifted_features":    { "type": "keyword" },
+        "alert_type":          { "type": "keyword" },
+        "metric":              { "type": "keyword" }
+      }
+    }
+  }
+}

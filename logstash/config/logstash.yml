@@ -1,0 +1,7 @@
+http.host: "0.0.0.0"
+# the starter left Logstash's built-in monitoring on, which spams warnings
+# when there is no licensed monitoring cluster; Metricbeat (profile "infra")
+# does the stack monitoring instead
+xpack.monitoring.enabled: false
+pipeline.ecs_compatibility: disabled
+pipeline.workers: 2
