@@ -1,78 +1,144 @@
-version: '3.6'
+# ELK stack for the xG monitor.   docker compose up -d   (then run the Python scripts)
+#
+# Starter problems fixed here:
+#  - depends_on without health conditions: Logstash/Kibana started before
+#    Elasticsearch could answer. Now every service has a healthcheck and
+#    waits for the one it needs (condition: service_healthy).
+#  - Elasticsearch had the ./logstash folder mounted for no reason.
+#  - Kibana got ELASTICSEARCH_URL (the Kibana 6 name, ignored by 7.x) and a
+#    hard-coded encryption key committed to git. Now ELASTICSEARCH_HOSTS, no key.
+#  - single node + default 1 replica -> every index was yellow. The index
+#    template sets 0 replicas -> green.
+#  - ports bound to 0.0.0.0 with security disabled: anyone on the network
+#    could read/delete the data. Now bound to 127.0.0.1.
+#  - logs were written into the Logstash *config* folder. Now ./logs, mounted
+#    read-only.
+#  - filebeat.yml was never used by any service (and pointed at TLS certs that
+#    do not exist) -> removed. logstash_ingest_data/Air_Quality.csv was never
+#    mounted or read by anything -> removed.
+#  - Metricbeat runs as root with the Docker socket: kept, but behind the
+#    "infra" profile so a plain `up` does not need that.
+#  - 7.16.2 -> 7.17.25 (last 7.x line, still gets fixes); one variable sets it.
+
+name: xg-elk
+
+x-es-image: &es_image elasticsearch:${ELASTIC_VERSION:-7.17.25}
 
 services:
-  # Elasticsearch service configuration
-  Elasticsearch:
-    image: elasticsearch:7.16.2  # Elasticsearch image version
+  elasticsearch:
+    image: *es_image
     container_name: elasticsearch
-    restart: always  # Ensures the container restarts automatically on failure
-    volumes:
-      - elastic_data:/usr/share/elasticsearch/data/  # Persistent data volume
-      - ./logstash/:/logstash_dir  # Volume for Logstash configurations
+    restart: unless-stopped
     environment:
-      ES_JAVA_OPTS: "-Xmx256m -Xms256m"  # Java options for Elasticsearch
-      discovery.type: single-node  # Configuration for a single-node cluster
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
     ports:
-      - '9200:9200'  # Port for Elasticsearch HTTP interface
-      - '9300:9300'  # Port for Elasticsearch TCP transport
-    networks:
-      - elk  # Connects to the 'elk' network
+      - "127.0.0.1:9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+    networks: [elk]
 
-  # Logstash service configuration
-  Logstash:
-    image: logstash:7.16.2  # Logstash image version
+  # one-shot: install the xg-* index template before any data arrives
+  setup:
+    image: *es_image
+    container_name: xg_setup
+    restart: "no"
+    entrypoint: ["bash", "/setup/setup-es.sh"]
+    volumes:
+      - ./elk/setup:/setup:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    networks: [elk]
+
+  logstash:
+    image: logstash:${ELASTIC_VERSION:-7.17.25}
     container_name: logstash
-    restart: always  # Ensures the container restarts automatically on failure
-    volumes:
-      - ./logstash/:/logstash_dir  # Mounts the Logstash configuration directory
-    command: logstash -f /logstash_dir/logstash.conf  # Command to start Logstash
-    depends_on:
-      - Elasticsearch  # Depends on Elasticsearch service to be started first
-    ports:
-      - '9600:9600'  # Port for Logstash HTTP interface
+    restart: unless-stopped
     environment:
-      LS_JAVA_OPTS: "-Xmx256m -Xms256m"  # Java options for Logstash
-    networks:
-      - elk  # Connects to the 'elk' network
+      LS_JAVA_OPTS: "-Xms512m -Xmx512m"
+      ES_HOST: http://elasticsearch:9200
+    volumes:
+      - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - ./logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
+      - ./logs:/logs:ro
+      - ls_data:/usr/share/logstash/data   # sincedb survives restarts
+    ports:
+      - "127.0.0.1:9600:9600"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9600/_node/pipelines/main >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    networks: [elk]
 
-  # Kibana service configuration
-  Kibana:
-    image: kibana:7.16.2  # Kibana image version
+  kibana:
+    image: kibana:${ELASTIC_VERSION:-7.17.25}
     container_name: kibana
-    restart: always  # Ensures the container restarts automatically on failure
-    ports:
-      - '5601:5601'  # Port for Kibana web interface
+    restart: unless-stopped
     environment:
-      - ELASTICSEARCH_URL=http://elasticsearch:9200  # URL for connecting to Elasticsearch
-      - xpack.security.enabled=false  # Disables security features
-      - xpack.encryptedSavedObjects.encryptionKey=TnX1pCE7fwYV3jSBDcg7nd/L821GTk/w/aVde8Q4lnY=  # Key for encrypted saved objects
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+      TELEMETRY_ENABLED: "false"
+      # local lab stack, security off on purpose (ports bound to 127.0.0.1)
+      SECURITY_SHOWINSECURECLUSTERWARNING: "false"
+    ports:
+      - "127.0.0.1:5601:5601"
     depends_on:
-      - Elasticsearch  # Depends on Elasticsearch service to be started first
-    networks:
-      - elk  # Connects to the 'elk' network
-  
-  metricbeat:
-    image: docker.elastic.co/beats/metricbeat:7.16.2
-    container_name: metricbeat
-    restart: always
-    user: root
-    depends_on:
-      - Elasticsearch
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5601/api/status | grep -q '\"state\":\"green\"'"]
+      interval: 10s
+      timeout: 10s
+      retries: 40
+    networks: [elk]
+
+  # one-shot: import index patterns + the "xG model monitoring" dashboard
+  kibana-setup:
+    image: *es_image
+    container_name: xg_kibana_setup
+    restart: "no"
+    entrypoint: ["bash", "/setup/setup-kibana.sh"]
     volumes:
-      - ./metricbeat.yml:/usr/share/metricbeat/metricbeat.yml:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./elk/setup:/setup:ro
+      - ./elk/kibana:/kibana:ro
+    depends_on:
+      kibana:
+        condition: service_healthy
+    networks: [elk]
+
+  # optional stack monitoring: docker compose --profile infra up -d
+  metricbeat:
+    profiles: ["infra"]
+    image: docker.elastic.co/beats/metricbeat:${ELASTIC_VERSION:-7.17.25}
+    container_name: metricbeat
+    restart: unless-stopped
+    user: root
+    command: ["metricbeat", "-e", "--strict.perms=false"]
     environment:
       ELASTIC_HOSTS: "elasticsearch:9200"
       LOGSTASH_HOSTS: "logstash:9600"
       KIBANA_HOSTS: "kibana:5601"
-      BEAT_STRICT_PERMS: "false"          # <--- Add this line
-    command: ["metricbeat", "-e"]
-    networks:
-      - elk
-
+    volumes:
+      - ./metricbeat.yml:/usr/share/metricbeat/metricbeat.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    networks: [elk]
 
 volumes:
-  elastic_data:  # Defines a volume for Elasticsearch data
+  es_data:
+  ls_data:
 
 networks:
-  elk:  # Defines the 'elk' network used by all services
+  elk:
