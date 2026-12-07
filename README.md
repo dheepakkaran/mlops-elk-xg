@@ -1,4 +1,4 @@
-# ⚽ ELK Lab: Monitoring an xG Model with Elasticsearch, Logstash and Kibana
+# MLOps Lab 5: Monitoring an xG Model with Elasticsearch, Logstash and Kibana (ELK)
 
 [![tests](https://github.com/dheepakkaran/mlops-elk-xg/actions/workflows/tests.yml/badge.svg)](https://github.com/dheepakkaran/mlops-elk-xg/actions/workflows/tests.yml)
 
@@ -18,6 +18,16 @@ The model is my soccer expected-goals (xG) model: trained on **World Cup 2022** 
 | **Tests** | 26 unit tests + 6 integration tests against the live stack, all run by GitHub Actions |
 
 ![Kibana dashboard](docs/images/kibana-dashboard.png)
+
+### Where to find each README item (TA checklist)
+
+| TA asked for | Section |
+|---|---|
+| What to install, with versions | [1. What to install](#1-what-to-install) |
+| How to set up the environment and dependencies | [2. Set up](#2-set-up) |
+| Exact steps to run the code | [3. Run](#3-run) |
+| What a successful run looks like | [4. What a successful run looks like](#4-what-a-successful-run-looks-like) |
+| The changes made and what they do | [5. What I changed, and why](#5-what-i-changed-and-why) |
 
 ---
 
@@ -85,14 +95,14 @@ pip install -r requirements-dev.txt  # requirements.txt alone is enough to run, 
 ## 3. Run
 
 ```bash
-# 1. start the stack (first time pulls ~1.5 GB of images; --wait returns when all are healthy)
+# 1. start the stack (first time pulls ~1.5 GB of images; --wait returns when all are healthy, ~1-2 min)
 docker compose up -d --wait elasticsearch logstash kibana
 docker compose up kibana-setup       # imports the dashboard, ends with "success":true
 
 # 2. train the model (writes artifacts/ and logs/training.log)
 python train_model.py
 
-# 3. run the production monitor over Euro 2024 (17 batches, 2 s apart)
+# 3. run the production monitor over Euro 2024 (17 batches, 2 s apart, under a minute)
 python drift_detection.py
 
 # 4. open the dashboard (time range: last 1 hour, auto-refresh 10 s)
@@ -137,6 +147,17 @@ Then:
 - `curl -s 'localhost:9200/_cat/indices/xg-*?v'` shows `xg-training`, `xg-monitoring`, `xg-alerts`, all **green**, with as many documents as there are lines in `logs/*.log`.
 - The Kibana dashboard looks like the screenshot above: Brier per batch with the alert threshold, predicted xG vs actual goal rate, a drift heat map (the `under_pressure` row is red until model v3 is promoted, because v3's reference data includes Euro matches), alerts per batch, the model version stepping from 1 to 3, and the alert / training logs.
 - `pytest -m integration` → `6 passed`.
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `docker compose up --wait` times out or Elasticsearch exits with code 137 | Docker has too little memory. Give Docker Desktop at least 4 GB (Settings → Resources) and retry. |
+| `port is already allocated` (9200, 9600, 5601) | Another Elasticsearch / Kibana is running. Stop it, or `docker compose down` an older copy of this lab. |
+| `kibana-setup` fails | Kibana was not ready yet. Run `docker compose up kibana-setup` again. |
+| Dashboard is empty | Set the time range to **Last 1 hour** (events carry their real time), and check that `python drift_detection.py` ran after the stack was up. |
+| `docker-compose: command not found` | Use Compose v2: `docker compose` (with a space). |
+| `python3.11: command not found` | Use any Python 3.10–3.12 (`python3 -m venv .venv`). |
 
 ---
 
@@ -198,6 +219,22 @@ The starter's batches were new random `make_classification` problems, so its F1 
 - `tests/test_data.py`, `test_jsonlog.py`, `test_drift.py`, `test_pipeline.py`, `test_configs.py`: 26 unit tests (PSI maths, threshold calibration, the real `under_pressure` skew, a fault drill caught in 17 / 17 batches, the gate rule, compose/template/pipeline checks).
 - `tests/test_elk_integration.py`: 6 tests against the live stack — every log line is exactly one document, zero parse failures, metrics mapped as `double`, `@timestamp` equals the event time, indices green, dashboard imported.
 - `.github/workflows/tests.yml`: unit tests, then a second job that runs `logstash --config.test_and_exit`, starts the real stack, imports the dashboard, runs training + monitor and the integration tests.
+
+### 5.11 How the work was done
+The first commit is the untouched starter. Each change was built on its own branch and merged with `--no-ff`, so every feature is one merge commit in the [history](https://github.com/dheepakkaran/mlops-elk-xg/commits/main):
+
+| Branch | Change |
+|---|---|
+| `feat/json-logging` | structured JSON logs + xG shot data (5.1) |
+| `feat/real-drift-detection` | PSI + KS drift with calibrated thresholds (5.6) |
+| `feat/calibrated-training` | reproducible calibrated training on real data (5.9) |
+| `feat/monitor-retrain-gate` | performance alerts, retrain trigger, promotion gate (5.7, 5.8) |
+| `fix/logstash-pipeline` | JSON codec, routing, dead-letter index, index template (5.2, 5.3) |
+| `fix/compose-stack` | healthchecks, setup jobs, version bump, cleanup (5.4) |
+| `feat/kibana-dashboard` | dashboard as code (5.5) |
+| `ci/integration-tests` | unit + live-stack integration tests in GitHub Actions (5.10) |
+| `docs/readme` | this README, starter findings, screenshot |
+| `ci/node24` | `upload-artifact` v7 (no Node 20 deprecation warning) |
 
 ---
 
